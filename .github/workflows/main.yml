@@ -1,0 +1,62 @@
+name: Build vcan for Infinity-X
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-vcan:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential bc bison flex libssl-dev \
+            libelf-dev pahole python3 git cpio unzip rsync
+
+      - name: Check kernel files
+        run: |
+          test -f kernel/.config
+          test -f kernel/Module.symvers
+          test -f kernel/drivers/net/can/vcan.c
+          grep -E 'CONFIG_CAN(_DEV|_RAW|_VCAN|_MODULES|_MODVERSIONS)' kernel/.config || true
+
+      - name: Enable only vcan in kernel config
+        working-directory: kernel
+        run: |
+          scripts/config --enable CAN_VCAN
+          scripts/config --module CAN_VCAN
+          make olddefconfig
+          grep CONFIG_CAN_VCAN .config
+
+      - name: Prepare kernel tree
+        working-directory: kernel
+        run: |
+          make ARCH=arm64 modules_prepare
+
+      - name: Build vcan module
+        working-directory: kernel
+        run: |
+          make -j$(nproc) \
+            ARCH=arm64 \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            M=drivers/net/can \
+            modules
+
+      - name: Verify module
+        working-directory: kernel
+        run: |
+          test -f drivers/net/can/vcan.ko
+          file drivers/net/can/vcan.ko
+          modinfo drivers/net/can/vcan.ko || true
+
+      - name: Upload vcan module
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcan-infinity-x-5.10.264
+          path: kernel/drivers/net/can/vcan.ko
